@@ -24,13 +24,17 @@ MAX_WEIGHT_KG = 30.0
 
 def calculate_delivery(order: Order, zone: Zone) -> DeliveryOffer:
     """Рассчитать предложение по доставке заказа в заданной зоне."""
-    weight_refusal = _weight_refusal(order.weight_kg)
-    if weight_refusal is not None:
-        return weight_refusal
+    refusal = _weight_refusal(order.weight_kg)
+    if refusal is not None:
+        return refusal
+    return DeliveryOffer(
+        available=True, zone=zone, cost=_delivery_cost(order.weight_kg, zone)
+    )
 
-    cost = BASE_TARIFF[zone]
-    cost += surcharge_kg(order.weight_kg) * SURCHARGE_PER_KG
-    return DeliveryOffer(available=True, zone=zone, cost=cost)
+
+def _delivery_cost(weight_kg: float, zone: Zone) -> int:
+    """Базовый тариф зоны плюс надбавка за килограммы сверх 5 кг."""
+    return BASE_TARIFF[zone] + surcharge_kg(weight_kg) * SURCHARGE_PER_KG
 
 
 def _weight_refusal(weight_kg: float) -> DeliveryOffer | None:

@@ -7,6 +7,8 @@
 - стоимость доставки неотрицательна.
 """
 
+import math
+
 from app.domain.models import DeliveryOffer, Order, Zone
 
 BASE_TARIFF = {
@@ -15,8 +17,18 @@ BASE_TARIFF = {
     Zone.REMOTE: 800,
 }
 
+SURCHARGE_THRESHOLD_KG = 5.0
+SURCHARGE_PER_KG = 50
+
 
 def calculate_delivery(order: Order, zone: Zone) -> DeliveryOffer:
     """Рассчитать предложение по доставке заказа в заданной зоне."""
     cost = BASE_TARIFF[zone]
+    cost += surcharge_kg(order.weight_kg) * SURCHARGE_PER_KG
     return DeliveryOffer(available=True, zone=zone, cost=cost)
+
+
+def surcharge_kg(weight_kg: float) -> int:
+    """Количество килограммов сверх 5 кг (неполный кг считается как полный)."""
+    extra = weight_kg - SURCHARGE_THRESHOLD_KG
+    return math.ceil(extra) if extra > 0 else 0

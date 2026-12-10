@@ -19,8 +19,11 @@ class Zone(str, Enum):
 class RefusalReason(str, Enum):
     """Машиночитаемые причины отказа в доставке."""
 
+    PICKUP_ONLY_ITEM = "PICKUP_ONLY_ITEM"
     WEIGHT_MUST_BE_POSITIVE = "WEIGHT_MUST_BE_POSITIVE"
     WEIGHT_EXCEEDS_MAX = "WEIGHT_EXCEEDS_MAX"
+    UNKNOWN_ZONE = "UNKNOWN_ZONE"
+    GEO_SERVICE_UNAVAILABLE = "GEO_SERVICE_UNAVAILABLE"
 
 
 @dataclass(frozen=True)

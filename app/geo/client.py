@@ -3,7 +3,11 @@
 Контракт взаимодействия (зафиксирован контрактными тестами):
 - запрос: POST {base_url}/classify с JSON {"address": "<адрес доставки>"};
 - успешный ответ: 200 с JSON {"zone": "LOCAL" | "REGIONAL" | "REMOTE"};
+- ответ без поля zone или с неизвестной зоной — нарушение контракта;
 - недоступность сервиса и ошибки HTTP не должны ронять наше приложение.
+
+Параметр transport позволяет подменить HTTP-транспорт в контрактных тестах
+(httpx.MockTransport) без изменения самого клиента.
 """
 
 import httpx
@@ -26,15 +30,26 @@ class GeoContractViolation(GeoServiceError):
 class GeoServiceClient:
     """HTTP-клиент классификатора зоны доставки."""
 
-    def __init__(self, base_url: str, timeout: float = 5.0):
+    def __init__(
+        self,
+        base_url: str,
+        transport: httpx.AsyncBaseTransport | None = None,
+        timeout: float = 5.0,
+    ):
         self._base_url = base_url.rstrip("/")
+        self._transport = transport
         self._timeout = timeout
 
     async def classify(self, address: str) -> Zone:
-        """Передать адрес и получить классификацию зоны."""
+        """Передать адрес и получить классификацию зоны.
+
+        Отправляет ровно {"address": ...} — больше Geo Service не требуется.
+        """
         try:
             async with httpx.AsyncClient(
-                base_url=self._base_url, timeout=self._timeout
+                base_url=self._base_url,
+                transport=self._transport,
+                timeout=self._timeout,
             ) as client:
                 response = await client.post("/classify", json={"address": address})
         except httpx.HTTPError as exc:
@@ -44,5 +59,22 @@ class GeoServiceClient:
             raise GeoServiceUnavailable(
                 f"Geo Service вернул статус {response.status_code}"
             )
-        payload = response.json()
-        return Zone(payload["zone"])
+        return self._parse_zone(response)
+
+    def _parse_zone(self, response: httpx.Response) -> Zone:
+        """Строгий разбор ответа по контракту."""
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise GeoContractViolation("Geo Service вернул не-JSON ответ") from exc
+
+        if not isinstance(payload, dict) or "zone" not in payload:
+            raise GeoContractViolation("В ответе Geo Service нет поля zone")
+
+        raw_zone = payload["zone"]
+        try:
+            return Zone(raw_zone)
+        except ValueError as exc:
+            raise GeoContractViolation(
+                f"Неизвестная зона доставки: {raw_zone!r}"
+            ) from exc

@@ -1,0 +1,101 @@
+"""Unit-тесты доменного калькулятора доставки (сценарии U1–U6).
+
+Unit-уровень: чистая бизнес-логика в изоляции — без HTTP, без FastAPI,
+без Geo Service. Зона передаётся в калькулятор напрямую как аргумент.
+"""
+
+import pytest
+
+pytestmark = pytest.mark.unit
+
+from app.domain.calculator import calculate_delivery
+from app.domain.models import Order, OrderItem, RefusalReason, Zone
+
+
+def make_order(weight_kg: float, order_cost: float = 1000.0, items=()):
+    """Вспомогательный конструктор заказа для тестов."""
+    return Order(
+        order_id="ord-unit",
+        order_cost=order_cost,
+        weight_kg=weight_kg,
+        items=tuple(items),
+    )
+
+
+class TestBaseTariff:
+    """U1–U2: базовый тариф зависит только от зоны доставки."""
+
+    def test_u1_local_base_tariff_no_surcharge(self):
+        """U1: LOCAL, вес 4 кг (до 5 кг включительно) — базовый тариф 300, надбавки нет."""
+        offer = calculate_delivery(make_order(weight_kg=4.0), Zone.LOCAL)
+
+        assert offer.available is True
+        assert offer.cost == 300
+        assert offer.reason is None
+
+    def test_u2_base_tariff_depends_on_zone(self):
+        """U2: один и тот же заказ, разные зоны — 300 / 500 / 800."""
+        expected = [
+            (Zone.LOCAL, 300),
+            (Zone.REGIONAL, 500),
+            (Zone.REMOTE, 800),
+        ]
+        for zone, tariff in expected:
+            offer = calculate_delivery(make_order(weight_kg=3.0), zone)
+            assert offer.available is True
+            assert offer.cost == tariff, f"зона {zone}: ожидался тариф {tariff}"
+
+
+class TestWeightSurcharge:
+    """U3: надбавка 50 за каждый полный или неполный кг сверх 5 кг."""
+
+    def test_u3_surcharge_full_kg_above_5(self):
+        """LOCAL, 8 кг: 300 + 3 * 50 = 450."""
+        offer = calculate_delivery(make_order(weight_kg=8.0), Zone.LOCAL)
+        assert offer.available is True
+        assert offer.cost == 300 + 3 * 50
+
+    def test_u3_surcharge_partial_kg_counts_as_full(self):
+        """LOCAL, 6.2 кг: неполный кг считается как полный → 300 + 2 * 50 = 400."""
+        offer = calculate_delivery(make_order(weight_kg=6.2), Zone.LOCAL)
+        assert offer.available is True
+        assert offer.cost == 300 + 2 * 50
+
+    def test_u3_boundary_5kg_exact_no_surcharge(self):
+        """Граница: ровно 5 кг включительно — базовый тариф без надбавки."""
+        offer = calculate_delivery(make_order(weight_kg=5.0), Zone.LOCAL)
+        assert offer.cost == 300
+
+    def test_u3_boundary_5kg_and_100g(self):
+        """Граница: 5.1 кг — уже 1 неполный кг сверх нормы → 300 + 50."""
+        offer = calculate_delivery(make_order(weight_kg=5.1), Zone.LOCAL)
+        assert offer.cost == 350
+
+
+class TestWeightLimits:
+    """U5: допустимый вес — строго больше 0 и не больше 30 кг."""
+
+    def test_u5_zero_weight_refused(self):
+        """Вес 0 кг — доставка невозможна, понятная причина."""
+        offer = calculate_delivery(make_order(weight_kg=0.0), Zone.LOCAL)
+        assert offer.available is False
+        assert offer.reason == RefusalReason.WEIGHT_MUST_BE_POSITIVE
+        assert offer.cost is None
+
+    def test_u5_negative_weight_refused(self):
+        """Отрицательный вес — та же причина отказа."""
+        offer = calculate_delivery(make_order(weight_kg=-3.0), Zone.LOCAL)
+        assert offer.available is False
+        assert offer.reason == RefusalReason.WEIGHT_MUST_BE_POSITIVE
+
+    def test_u5_boundary_30kg_accepted(self):
+        """Граница: ровно 30 кг допустимо → 300 + 25 * 50 = 1550."""
+        offer = calculate_delivery(make_order(weight_kg=30.0), Zone.LOCAL)
+        assert offer.available is True
+        assert offer.cost == 300 + 25 * 50
+
+    def test_u5_over_30kg_refused(self):
+        """Граница: 30.01 кг — превышение лимита."""
+        offer = calculate_delivery(make_order(weight_kg=30.01), Zone.LOCAL)
+        assert offer.available is False
+        assert offer.reason == RefusalReason.WEIGHT_EXCEEDS_MAX

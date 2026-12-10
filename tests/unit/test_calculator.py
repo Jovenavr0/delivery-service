@@ -44,3 +44,29 @@ class TestBaseTariff:
             offer = calculate_delivery(make_order(weight_kg=3.0), zone)
             assert offer.available is True
             assert offer.cost == tariff, f"зона {zone}: ожидался тариф {tariff}"
+
+
+class TestWeightSurcharge:
+    """U3: надбавка 50 за каждый полный или неполный кг сверх 5 кг."""
+
+    def test_u3_surcharge_full_kg_above_5(self):
+        """LOCAL, 8 кг: 300 + 3 * 50 = 450."""
+        offer = calculate_delivery(make_order(weight_kg=8.0), Zone.LOCAL)
+        assert offer.available is True
+        assert offer.cost == 300 + 3 * 50
+
+    def test_u3_surcharge_partial_kg_counts_as_full(self):
+        """LOCAL, 6.2 кг: неполный кг считается как полный → 300 + 2 * 50 = 400."""
+        offer = calculate_delivery(make_order(weight_kg=6.2), Zone.LOCAL)
+        assert offer.available is True
+        assert offer.cost == 300 + 2 * 50
+
+    def test_u3_boundary_5kg_exact_no_surcharge(self):
+        """Граница: ровно 5 кг включительно — базовый тариф без надбавки."""
+        offer = calculate_delivery(make_order(weight_kg=5.0), Zone.LOCAL)
+        assert offer.cost == 300
+
+    def test_u3_boundary_5kg_and_100g(self):
+        """Граница: 5.1 кг — уже 1 неполный кг сверх нормы → 300 + 50."""
+        offer = calculate_delivery(make_order(weight_kg=5.1), Zone.LOCAL)
+        assert offer.cost == 350

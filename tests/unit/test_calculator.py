@@ -99,3 +99,43 @@ class TestWeightLimits:
         offer = calculate_delivery(make_order(weight_kg=30.01), Zone.LOCAL)
         assert offer.available is False
         assert offer.reason == RefusalReason.WEIGHT_EXCEEDS_MAX
+
+
+class TestFreeDelivery:
+    """U4: бесплатная доставка зависит от стоимости ЗАКАЗА и зоны."""
+
+    def test_u4_local_free_from_5000_inclusive(self):
+        """LOCAL, стоимость заказа ровно 5000 — доставка бесплатная (порог включительно)."""
+        offer = calculate_delivery(make_order(weight_kg=2.0, order_cost=5000), Zone.LOCAL)
+        assert offer.available is True
+        assert offer.cost == 0
+
+    def test_u4_local_below_threshold_paid(self):
+        """LOCAL, 4999 — ещё платная доставка, базовый тариф."""
+        offer = calculate_delivery(make_order(weight_kg=2.0, order_cost=4999), Zone.LOCAL)
+        assert offer.available is True
+        assert offer.cost == 300
+
+    def test_u4_regional_free_from_8000_inclusive(self):
+        """REGIONAL, стоимость заказа ровно 8000 — бесплатная доставка."""
+        offer = calculate_delivery(make_order(weight_kg=2.0, order_cost=8000), Zone.REGIONAL)
+        assert offer.available is True
+        assert offer.cost == 0
+
+    def test_u4_regional_below_threshold_paid(self):
+        """REGIONAL, 7999.99 — платная доставка."""
+        offer = calculate_delivery(make_order(weight_kg=2.0, order_cost=7999.99), Zone.REGIONAL)
+        assert offer.available is True
+        assert offer.cost == 500
+
+    def test_u4_remote_never_free(self):
+        """REMOTE: бесплатной доставки нет даже при очень дорогом заказе."""
+        offer = calculate_delivery(make_order(weight_kg=2.0, order_cost=100000), Zone.REMOTE)
+        assert offer.available is True
+        assert offer.cost == 800
+
+    def test_u4_free_delivery_covers_surcharge(self):
+        """LOCAL, 10 кг (есть надбавка), заказ 6000 — бесплатная, надбавка не начисляется."""
+        offer = calculate_delivery(make_order(weight_kg=10.0, order_cost=6000), Zone.LOCAL)
+        assert offer.available is True
+        assert offer.cost == 0

@@ -21,12 +21,24 @@ SURCHARGE_THRESHOLD_KG = 5.0
 SURCHARGE_PER_KG = 50
 MAX_WEIGHT_KG = 30.0
 
+# Порог стоимости ЗАКАЗА для бесплатной доставки. Для REMOTE порога нет:
+# бесплатная доставка не предоставляется независимо от стоимости заказа.
+FREE_DELIVERY_THRESHOLD = {
+    Zone.LOCAL: 5000,
+    Zone.REGIONAL: 8000,
+}
+
 
 def calculate_delivery(order: Order, zone: Zone) -> DeliveryOffer:
     """Рассчитать предложение по доставке заказа в заданной зоне."""
     refusal = _weight_refusal(order.weight_kg)
     if refusal is not None:
         return refusal
+
+    threshold = FREE_DELIVERY_THRESHOLD.get(zone)
+    if threshold is not None and order.order_cost >= threshold:
+        return DeliveryOffer(available=True, zone=zone, cost=0)
+
     return DeliveryOffer(
         available=True, zone=zone, cost=_delivery_cost(order.weight_kg, zone)
     )

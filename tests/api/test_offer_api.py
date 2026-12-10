@@ -110,3 +110,14 @@ class TestRefusals:
         assert body["available"] is False
         assert body["reason"] == "GEO_SERVICE_UNAVAILABLE"
         assert body["message"]
+
+    def test_a5_malformed_body_returns_422(self):
+        """A5: нечисловой вес и пропавший адрес — 422, доменная логика не вызывается."""
+        client = make_client()
+        response = client.post(
+            "/api/delivery/offer", json=offer_payload(weight_kg="abc", address=None)
+        )
+
+        assert response.status_code == 422
+        body = response.json()
+        assert body["detail"]

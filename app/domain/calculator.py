@@ -9,7 +9,7 @@
 
 import math
 
-from app.domain.models import DeliveryOffer, Order, RefusalReason, Zone
+from app.domain.models import DeliveryOffer, Order, OrderItem, RefusalReason, Zone
 
 BASE_TARIFF = {
     Zone.LOCAL: 300,
@@ -31,6 +31,10 @@ FREE_DELIVERY_THRESHOLD = {
 
 def calculate_delivery(order: Order, zone: Zone) -> DeliveryOffer:
     """Рассчитать предложение по доставке заказа в заданной зоне."""
+    pickup_refusal = _pickup_only_refusal(order.items)
+    if pickup_refusal is not None:
+        return pickup_refusal
+
     refusal = _weight_refusal(order.weight_kg)
     if refusal is not None:
         return refusal
@@ -42,6 +46,13 @@ def calculate_delivery(order: Order, zone: Zone) -> DeliveryOffer:
     return DeliveryOffer(
         available=True, zone=zone, cost=_delivery_cost(order.weight_kg, zone)
     )
+
+
+def _pickup_only_refusal(items: tuple[OrderItem, ...]) -> DeliveryOffer | None:
+    """Заказ с хотя бы одним товаром PICKUP_ONLY доставке не подлежит."""
+    if any(item.pickup_only for item in items):
+        return DeliveryOffer(available=False, reason=RefusalReason.PICKUP_ONLY_ITEM)
+    return None
 
 
 def _delivery_cost(weight_kg: float, zone: Zone) -> int:

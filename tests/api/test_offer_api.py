@@ -99,3 +99,14 @@ class TestRefusals:
         assert body["available"] is False
         assert body["reason"] == "WEIGHT_EXCEEDS_MAX"
         assert body["cost"] is None
+
+    def test_a6_geo_service_unavailable_graceful(self):
+        """A6: Geo Service недоступен → предсказуемая деградация, а не 500."""
+        client = make_client(error=GeoServiceUnavailable("connection refused"))
+        response = client.post("/api/delivery/offer", json=offer_payload())
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["available"] is False
+        assert body["reason"] == "GEO_SERVICE_UNAVAILABLE"
+        assert body["message"]

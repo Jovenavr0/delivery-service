@@ -1,8 +1,13 @@
-"""API-тесты публичной операции расчёта предложения по доставке (A1–A6).
+"""API-тесты публичной операции расчёта предложения по доставке (A1–A7).
 
 API-уровень: реальное FastAPI-приложение (маршруты, pydantic-валидация,
 доменная логика). Внешний Geo Service заменён фейком через app.state.geo —
 нам важно поведение НАШЕЙ операции, а не работа внешнего компонента.
+
+Нумерация соответствует финальной таблице отчёта (черновик ПР6):
+A1 — успешный расчёт, A2 — отказ из-за товара, A3 — неверная схема,
+A4 — недоступность Geo (503), A5 — неверный адрес (422),
+A6 — бесплатная доставка, A7 — отказ по весу.
 """
 
 import pytest
@@ -11,18 +16,22 @@ from fastapi.testclient import TestClient
 pytestmark = pytest.mark.api
 
 from app.domain.models import Zone
-from app.geo.client import GeoServiceUnavailable
+from app.geo.client import GeoAddressNotFound, GeoServiceUnavailable
 from app.main import create_app
+
+UNKNOWN_ADDRESS_MARKER = "Колотушкина"
 
 
 class FakeGeo:
-    """Фейковый Geo Service: возвращает заранее заданную зону или бросает ошибку."""
+    """Фейковый Geo Service: заданная зона, ошибка или «неизвестный» адрес."""
 
     def __init__(self, zone=Zone.LOCAL, error=None):
         self.zone = zone
         self.error = error
 
     async def classify(self, address: str) -> Zone:
+        if UNKNOWN_ADDRESS_MARKER in address:
+            raise GeoAddressNotFound(f"Адрес не найден: {address}")
         if self.error is not None:
             raise self.error
         return self.zone
@@ -61,8 +70,8 @@ class TestSuccessfulCalculation:
         assert body["weight_kg"] == 4.0
         assert body["cost"] == 300
 
-    def test_a3_free_delivery_regional(self):
-        """A3: REGIONAL и стоимость заказа 8500 (порог 8000) → cost = 0."""
+    def test_a6_free_delivery_regional(self):
+        """A6: REGIONAL и стоимость заказа 8500 (порог 8000) → cost = 0."""
         client = make_client(zone=Zone.REGIONAL)
         response = client.post(
             "/api/delivery/offer", json=offer_payload(order_cost=8500, weight_kg=2.0)
@@ -77,7 +86,7 @@ class TestSuccessfulCalculation:
 
 class TestRefusals:
     def test_a2_pickup_only_item_refused(self):
-        """A2: в заказе товар PICKUP_ONLY → отказ с причиной, стоимости нет."""
+        """A2: в заказе товар PICKUP_ONLY → отказ: причина, зона и вес известны."""
         client = make_client(zone=Zone.LOCAL)
         payload = offer_payload(items=[{"name": "диван", "pickup_only": True}])
         response = client.post("/api/delivery/offer", json=payload)
@@ -87,10 +96,12 @@ class TestRefusals:
         assert body["available"] is False
         assert body["reason"] == "PICKUP_ONLY_ITEM"
         assert body["message"]
+        assert body["zone"] == "LOCAL"
+        assert body["weight_kg"] == 4.0
         assert body["cost"] is None
 
-    def test_a4_weight_over_limit_refused(self):
-        """A4: вес 35 кг → отказ WEIGHT_EXCEEDS_MAX, стоимость не рассчитывается."""
+    def test_a7_weight_over_limit_refused(self):
+        """A7: вес 35 кг → отказ WEIGHT_EXCEEDS_MAX с зоной и весом в теле."""
         client = make_client(zone=Zone.REGIONAL)
         response = client.post("/api/delivery/offer", json=offer_payload(weight_kg=35.0))
 
@@ -98,26 +109,42 @@ class TestRefusals:
         body = response.json()
         assert body["available"] is False
         assert body["reason"] == "WEIGHT_EXCEEDS_MAX"
+        assert body["zone"] == "REGIONAL"
+        assert body["weight_kg"] == 35.0
         assert body["cost"] is None
 
-    def test_a6_geo_service_unavailable_graceful(self):
-        """A6: Geo Service недоступен → предсказуемая деградация, а не 500."""
-        client = make_client(error=GeoServiceUnavailable("connection refused"))
-        response = client.post("/api/delivery/offer", json=offer_payload())
 
-        assert response.status_code == 200
-        body = response.json()
-        assert body["available"] is False
-        assert body["reason"] == "GEO_SERVICE_UNAVAILABLE"
-        assert body["message"]
-
-    def test_a5_malformed_body_returns_422(self):
-        """A5: нечисловой вес и пропавший адрес — 422, доменная логика не вызывается."""
+class TestApiErrors:
+    def test_a3_invalid_schema_returns_422(self):
+        """A3: тело без обязательного поля address (и нечисловой вес) → 422 с описанием."""
         client = make_client()
-        response = client.post(
-            "/api/delivery/offer", json=offer_payload(weight_kg="abc", address=None)
-        )
+
+        without_address = offer_payload()
+        del without_address["address"]
+        response = client.post("/api/delivery/offer", json=without_address)
 
         assert response.status_code == 422
-        body = response.json()
-        assert body["detail"]
+        detail = str(response.json()["detail"])
+        assert "address" in detail.lower()
+
+        bad_weight = client.post(
+            "/api/delivery/offer", json=offer_payload(weight_kg="abc")
+        )
+        assert bad_weight.status_code == 422
+
+    def test_a4_geo_service_unavailable_returns_503(self):
+        """A4: Geo Service недоступен (таймаут/сбой) → 503 и понятное сообщение."""
+        client = make_client(error=GeoServiceUnavailable("connection timed out"))
+        response = client.post("/api/delivery/offer", json=offer_payload())
+
+        assert response.status_code == 503
+        assert "Сервис определения зоны недоступен" in response.json()["detail"]
+
+    def test_a5_unknown_address_returns_422(self):
+        """A5: несуществующий адрес (Geo отвечает 404) → 422 о неверном адресе."""
+        client = make_client(zone=Zone.LOCAL)
+        payload = offer_payload(address=f"улица Пушкина, дом {UNKNOWN_ADDRESS_MARKER}")
+        response = client.post("/api/delivery/offer", json=payload)
+
+        assert response.status_code == 422
+        assert "адрес" in response.json()["detail"].lower()

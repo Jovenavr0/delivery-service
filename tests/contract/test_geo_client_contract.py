@@ -1,9 +1,14 @@
-"""Контрактные тесты взаимодействия с Geo Service (C1–C5).
+"""Контрактные тесты взаимодействия с Geo Service (C1–C6).
 
 Контрактный уровень: фиксируем СУЩЕСТВЕННЫЕ ожидания нашего приложения
 относительно внешнего Geo Service — что мы отправляем и что ожидаем получить.
 Реального сервера нет: HTTP-транспорт httpx подменяется MockTransport,
 но клиент (формат запроса, разбор ответа, обработка ошибок) — настоящий.
+
+Нумерация соответствует финальной таблице отчёта (черновик ПР6):
+C1 — формат запроса, C2 — разбор корректного ответа, C3 — неизвестная зона,
+C4 — ответ без поля zone, C5 — неизвестный адрес (404),
+C6 — недоступность Geo Service (HTTP 500 / обрыв соединения).
 """
 
 import asyncio
@@ -16,6 +21,7 @@ pytestmark = pytest.mark.contract
 
 from app.domain.models import Zone
 from app.geo.client import (
+    GeoAddressNotFound,
     GeoContractViolation,
     GeoServiceClient,
     GeoServiceUnavailable,
@@ -95,16 +101,28 @@ class TestResponseContract:
 
 
 class TestFailureContract:
-    def test_c5_http_error_is_unavailable(self):
-        """C5: HTTP 500 от Geo Service — GeoServiceUnavailable, а не сырое исключение."""
-        transport = RecordingTransport(response=json_response({"detail": "boom"}, status_code=500))
+    def test_c5_unknown_address_raises_address_not_found(self):
+        """C5: Geo отвечает 404 на адрес → GeoAddressNotFound (ошибка данных, не авария)."""
+        transport = RecordingTransport(
+            response=json_response({"detail": "address not found"}, status_code=404)
+        )
+        client = GeoServiceClient(GEO_URL, transport=transport)
+
+        with pytest.raises(GeoAddressNotFound):
+            run(client.classify("улица Пушкина, дом Колотушкина"))
+
+    def test_c6_http_error_is_unavailable(self):
+        """C6: HTTP 500 от Geo Service — GeoServiceUnavailable, а не сырое исключение."""
+        transport = RecordingTransport(
+            response=json_response({"detail": "boom"}, status_code=500)
+        )
         client = GeoServiceClient(GEO_URL, transport=transport)
 
         with pytest.raises(GeoServiceUnavailable):
             run(client.classify("адрес"))
 
-    def test_c5_connection_error_is_unavailable(self):
-        """C5: невозможность установить соединение — тоже GeoServiceUnavailable."""
+    def test_c6_connection_error_is_unavailable(self):
+        """C6: невозможность установить соединение — тоже GeoServiceUnavailable."""
         def handler(request):
             raise httpx.ConnectError("connection refused")
 

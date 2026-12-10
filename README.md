@@ -1,5 +1,7 @@
 # delivery-service — ПР6, вариант 3
 
+[![CI](https://github.com/Jovenavr0/delivery-service/actions/workflows/ci.yml/badge.svg)](https://github.com/Jovenavr0/delivery-service/actions)
+
 Сервис считает стоимость доставки заказа. Зону определяет внешний Geo Service:
 наш сервис отправляет ему адрес и получает обратно LOCAL / REGIONAL / REMOTE.
 

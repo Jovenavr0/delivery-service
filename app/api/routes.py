@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request
 from app.api.schemas import OfferRequest, OfferResponse
 from app.domain.calculator import calculate_delivery
 from app.domain.models import Order, OrderItem, RefusalReason
+from app.geo.client import GeoContractViolation, GeoServiceUnavailable
 
 REASON_MESSAGES = {
     RefusalReason.PICKUP_ONLY_ITEM: (
@@ -45,7 +46,14 @@ def build_router() -> APIRouter:
             ),
         )
 
-        zone = await geo.classify(req.address)
+        try:
+            zone = await geo.classify(req.address)
+        except GeoContractViolation:
+            # Контракт Geo Service нарушен: не роняем запрос, отдаём понятную причину.
+            return _refusal_response(req.order_id, RefusalReason.UNKNOWN_ZONE)
+        except GeoServiceUnavailable:
+            return _refusal_response(req.order_id, RefusalReason.GEO_SERVICE_UNAVAILABLE)
+
         result = calculate_delivery(order, zone)
 
         if result.available:

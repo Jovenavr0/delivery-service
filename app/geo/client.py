@@ -19,6 +19,10 @@ class GeoServiceUnavailable(GeoServiceError):
     """Geo Service недоступен или вернул ошибку HTTP."""
 
 
+class GeoContractViolation(GeoServiceError):
+    """Ответ Geo Service нарушает контракт (нет поля zone, неизвестная зона)."""
+
+
 class GeoServiceClient:
     """HTTP-клиент классификатора зоны доставки."""
 

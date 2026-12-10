@@ -9,7 +9,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 from app.domain.calculator import calculate_delivery
-from app.domain.models import Order, OrderItem, Zone
+from app.domain.models import Order, OrderItem, RefusalReason, Zone
 
 
 def make_order(weight_kg: float, order_cost: float = 1000.0, items=()):
@@ -70,3 +70,32 @@ class TestWeightSurcharge:
         """Граница: 5.1 кг — уже 1 неполный кг сверх нормы → 300 + 50."""
         offer = calculate_delivery(make_order(weight_kg=5.1), Zone.LOCAL)
         assert offer.cost == 350
+
+
+class TestWeightLimits:
+    """U5: допустимый вес — строго больше 0 и не больше 30 кг."""
+
+    def test_u5_zero_weight_refused(self):
+        """Вес 0 кг — доставка невозможна, понятная причина."""
+        offer = calculate_delivery(make_order(weight_kg=0.0), Zone.LOCAL)
+        assert offer.available is False
+        assert offer.reason == RefusalReason.WEIGHT_MUST_BE_POSITIVE
+        assert offer.cost is None
+
+    def test_u5_negative_weight_refused(self):
+        """Отрицательный вес — та же причина отказа."""
+        offer = calculate_delivery(make_order(weight_kg=-3.0), Zone.LOCAL)
+        assert offer.available is False
+        assert offer.reason == RefusalReason.WEIGHT_MUST_BE_POSITIVE
+
+    def test_u5_boundary_30kg_accepted(self):
+        """Граница: ровно 30 кг допустимо → 300 + 25 * 50 = 1550."""
+        offer = calculate_delivery(make_order(weight_kg=30.0), Zone.LOCAL)
+        assert offer.available is True
+        assert offer.cost == 300 + 25 * 50
+
+    def test_u5_over_30kg_refused(self):
+        """Граница: 30.01 кг — превышение лимита."""
+        offer = calculate_delivery(make_order(weight_kg=30.01), Zone.LOCAL)
+        assert offer.available is False
+        assert offer.reason == RefusalReason.WEIGHT_EXCEEDS_MAX

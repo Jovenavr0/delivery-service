@@ -139,3 +139,45 @@ class TestFreeDelivery:
         offer = calculate_delivery(make_order(weight_kg=10.0, order_cost=6000), Zone.LOCAL)
         assert offer.available is True
         assert offer.cost == 0
+
+
+class TestPickupOnly:
+    """U6: товар с признаком PICKUP_ONLY делает доставку заказа невозможной."""
+
+    def test_u6_pickup_only_item_refused(self):
+        """Один товар с pickup_only=True — отказ, стоимость не рассчитывается."""
+        items = [OrderItem(name="диван", pickup_only=True)]
+        offer = calculate_delivery(make_order(weight_kg=2.0, items=items), Zone.LOCAL)
+        assert offer.available is False
+        assert offer.reason == RefusalReason.PICKUP_ONLY_ITEM
+        assert offer.cost is None
+
+    def test_u6_one_pickup_item_among_normal_refused(self):
+        """PICKUP_ONLY среди обычных товаров — весь заказ недоступен для доставки."""
+        items = [
+            OrderItem(name="книга", pickup_only=False),
+            OrderItem(name="стол", pickup_only=True),
+        ]
+        offer = calculate_delivery(make_order(weight_kg=2.0, items=items), Zone.LOCAL)
+        assert offer.available is False
+        assert offer.reason == RefusalReason.PICKUP_ONLY_ITEM
+
+    def test_u6_items_without_pickup_are_deliverable(self):
+        """Все товары обычные — расчёт выполняется."""
+        items = [OrderItem(name="книга"), OrderItem(name="ноутбук")]
+        offer = calculate_delivery(make_order(weight_kg=2.0, items=items), Zone.LOCAL)
+        assert offer.available is True
+        assert offer.cost == 300
+
+    def test_u6_calculated_costs_are_never_negative(self):
+        """Стоимость доставки неотрицательна во всех рассчитанных сценариях."""
+        cases = [
+            (1.0, 100, Zone.LOCAL),
+            (7.5, 100, Zone.REGIONAL),
+            (30.0, 100, Zone.REMOTE),
+            (0.5, 4999, Zone.LOCAL),
+        ]
+        for weight, cost_order, zone in cases:
+            offer = calculate_delivery(make_order(weight_kg=weight, order_cost=cost_order), zone)
+            if offer.available:
+                assert offer.cost >= 0

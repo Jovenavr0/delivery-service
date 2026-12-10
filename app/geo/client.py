@@ -1,0 +1,44 @@
+"""Клиент внешнего Geo Service.
+
+Контракт взаимодействия (зафиксирован контрактными тестами):
+- запрос: POST {base_url}/classify с JSON {"address": "<адрес доставки>"};
+- успешный ответ: 200 с JSON {"zone": "LOCAL" | "REGIONAL" | "REMOTE"};
+- недоступность сервиса и ошибки HTTP не должны ронять наше приложение.
+"""
+
+import httpx
+
+from app.domain.models import Zone
+
+
+class GeoServiceError(Exception):
+    """Базовая ошибка взаимодействия с Geo Service."""
+
+
+class GeoServiceUnavailable(GeoServiceError):
+    """Geo Service недоступен или вернул ошибку HTTP."""
+
+
+class GeoServiceClient:
+    """HTTP-клиент классификатора зоны доставки."""
+
+    def __init__(self, base_url: str, timeout: float = 5.0):
+        self._base_url = base_url.rstrip("/")
+        self._timeout = timeout
+
+    async def classify(self, address: str) -> Zone:
+        """Передать адрес и получить классификацию зоны."""
+        try:
+            async with httpx.AsyncClient(
+                base_url=self._base_url, timeout=self._timeout
+            ) as client:
+                response = await client.post("/classify", json={"address": address})
+        except httpx.HTTPError as exc:
+            raise GeoServiceUnavailable(f"Geo Service недоступен: {exc}") from exc
+
+        if response.status_code != 200:
+            raise GeoServiceUnavailable(
+                f"Geo Service вернул статус {response.status_code}"
+            )
+        payload = response.json()
+        return Zone(payload["zone"])

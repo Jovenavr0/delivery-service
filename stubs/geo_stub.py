@@ -9,7 +9,8 @@
 
 Для системных тестов используйте make_stub_app(zone=..., mode=...) —
 тогда параметры задаются явно, а список полученных адресов доступен
-в app.state.received.
+в app.state.received. Адреса из unknown_addresses stub «не знает»
+и отвечает на них HTTP 404 — так моделируется несуществующий адрес.
 """
 
 import os
@@ -18,7 +19,11 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 
-def make_stub_app(zone: str | None = None, mode: str | None = None) -> FastAPI:
+def make_stub_app(
+    zone: str | None = None,
+    mode: str | None = None,
+    unknown_addresses: tuple[str, ...] = (),
+) -> FastAPI:
     """Собрать stub Geo Service с заданным поведением."""
     zone = zone or os.environ.get("STUB_ZONE", "LOCAL")
     mode = mode or os.environ.get("STUB_MODE", "normal")
@@ -45,6 +50,11 @@ def make_stub_app(zone: str | None = None, mode: str | None = None) -> FastAPI:
         if not address.strip():
             return JSONResponse(
                 status_code=400, content={"detail": "address обязателен"}
+            )
+        if any(unknown in address for unknown in unknown_addresses):
+            return JSONResponse(
+                status_code=404,
+                content={"detail": "address not found"},
             )
         return {"zone": zone}
 

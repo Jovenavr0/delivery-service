@@ -4,7 +4,8 @@
 - запрос: POST {base_url}/classify с JSON {"address": "<адрес доставки>"};
 - успешный ответ: 200 с JSON {"zone": "LOCAL" | "REGIONAL" | "REMOTE"};
 - ответ без поля zone или с неизвестной зоной — нарушение контракта;
-- недоступность сервиса и ошибки HTTP не должны ронять наше приложение.
+- 404/400 на адрес — адрес не найден (наша ошибка данных, не авария сервиса);
+- недоступность сервиса и прочие ошибки HTTP не должны ронять приложение.
 
 Параметр transport позволяет подменить HTTP-транспорт в контрактных тестах
 (httpx.MockTransport) без изменения самого клиента.
@@ -21,6 +22,10 @@ class GeoServiceError(Exception):
 
 class GeoServiceUnavailable(GeoServiceError):
     """Geo Service недоступен или вернул ошибку HTTP."""
+
+
+class GeoAddressNotFound(GeoServiceError):
+    """Geo Service не знает переданный адрес (HTTP 404/400)."""
 
 
 class GeoContractViolation(GeoServiceError):
@@ -55,6 +60,11 @@ class GeoServiceClient:
         except httpx.HTTPError as exc:
             raise GeoServiceUnavailable(f"Geo Service недоступен: {exc}") from exc
 
+        if response.status_code in (400, 404):
+            raise GeoAddressNotFound(
+                f"Geo Service не смог классифицировать адрес "
+                f"(HTTP {response.status_code})"
+            )
         if response.status_code != 200:
             raise GeoServiceUnavailable(
                 f"Geo Service вернул статус {response.status_code}"

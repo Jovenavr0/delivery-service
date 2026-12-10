@@ -4,12 +4,16 @@
 POST /api/delivery/offer.
 """
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from app.api.schemas import OfferRequest, OfferResponse
 from app.domain.calculator import calculate_delivery
-from app.domain.models import Order, OrderItem, RefusalReason
-from app.geo.client import GeoContractViolation, GeoServiceUnavailable
+from app.domain.models import Order, OrderItem, RefusalReason, Zone
+from app.geo.client import (
+    GeoAddressNotFound,
+    GeoContractViolation,
+    GeoServiceUnavailable,
+)
 
 REASON_MESSAGES = {
     RefusalReason.PICKUP_ONLY_ITEM: (
@@ -48,11 +52,24 @@ def build_router() -> APIRouter:
 
         try:
             zone = await geo.classify(req.address)
+        except GeoAddressNotFound as exc:
+            # Адрес не найден у Geo Service: данные неверны, запрос необрабатываем.
+            raise HTTPException(
+                status_code=422,
+                detail="Не удалось определить зону доставки: "
+                "неверный или неизвестный адрес",
+            ) from exc
         except GeoContractViolation:
             # Контракт Geo Service нарушен: не роняем запрос, отдаём понятную причину.
-            return _refusal_response(req.order_id, RefusalReason.UNKNOWN_ZONE)
-        except GeoServiceUnavailable:
-            return _refusal_response(req.order_id, RefusalReason.GEO_SERVICE_UNAVAILABLE)
+            return _refusal_response(
+                req.order_id, RefusalReason.UNKNOWN_ZONE, weight_kg=req.weight_kg
+            )
+        except GeoServiceUnavailable as exc:
+            # Внешний сервис классификации недоступен — это авария, не бизнес-результат.
+            raise HTTPException(
+                status_code=503,
+                detail="Сервис определения зоны недоступен",
+            ) from exc
 
         result = calculate_delivery(order, zone)
 
@@ -64,16 +81,25 @@ def build_router() -> APIRouter:
                 weight_kg=req.weight_kg,
                 cost=result.cost,
             )
-        return _refusal_response(req.order_id, result.reason)
+        return _refusal_response(
+            req.order_id, result.reason, zone=zone, weight_kg=req.weight_kg
+        )
 
     return router
 
 
-def _refusal_response(order_id: str, reason: RefusalReason) -> OfferResponse:
-    """Отказ: машиночитаемая причина плюс человекочитаемое сообщение."""
+def _refusal_response(
+    order_id: str,
+    reason: RefusalReason,
+    zone: Zone | None = None,
+    weight_kg: float | None = None,
+) -> OfferResponse:
+    """Отказ: причина, а если зона уже определена — зона и вес заказа."""
     return OfferResponse(
         order_id=order_id,
         available=False,
+        zone=zone.value if zone is not None else None,
+        weight_kg=weight_kg,
         reason=reason.value,
         message=REASON_MESSAGES.get(reason, "Доставка недоступна"),
     )

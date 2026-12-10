@@ -16,6 +16,13 @@ class Zone(str, Enum):
     REMOTE = "REMOTE"
 
 
+class RefusalReason(str, Enum):
+    """Машиночитаемые причины отказа в доставке."""
+
+    WEIGHT_MUST_BE_POSITIVE = "WEIGHT_MUST_BE_POSITIVE"
+    WEIGHT_EXCEEDS_MAX = "WEIGHT_EXCEEDS_MAX"
+
+
 @dataclass(frozen=True)
 class OrderItem:
     """Позиция заказа. Признак pickup_only запрещает доставку всего заказа."""
@@ -41,4 +48,4 @@ class DeliveryOffer:
     available: bool
     zone: Zone | None = None
     cost: int | None = None
-    reason: str | None = None
+    reason: RefusalReason | None = None
